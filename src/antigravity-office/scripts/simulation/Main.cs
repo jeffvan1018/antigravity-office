@@ -39,6 +39,32 @@ public partial class Main : Node
 	private Vector2 _cameraTargetPos;
 	private readonly Dictionary<string, NavigationRegion2D> _roomNavRegions = new(StringComparer.Ordinal);
 
+	public string ActiveRoomId => RoomLayout[_activeRoomIndex].RoomId;
+
+	public Rect2? GetVisibleWorldRect()
+	{
+		if (_camera is null || _viewport is null)
+		{
+			return null;
+		}
+
+		return ComputeVisibleWorldRect(_camera.Position, _viewport.GetVisibleRect().Size, _camera.Zoom);
+	}
+
+	public static Rect2 ComputeVisibleWorldRect(Vector2 cameraCenter, Vector2 viewportSize, Vector2 cameraZoom)
+	{
+		if (!float.IsFinite(viewportSize.X) || !float.IsFinite(viewportSize.Y) ||
+			!float.IsFinite(cameraZoom.X) || !float.IsFinite(cameraZoom.Y) ||
+			viewportSize.X <= 0f || viewportSize.Y <= 0f ||
+			cameraZoom.X <= 0f || cameraZoom.Y <= 0f)
+		{
+			return new Rect2(cameraCenter - new Vector2(RoomWidth, RoomHeight) * 0.5f, new Vector2(RoomWidth, RoomHeight));
+		}
+
+		Vector2 visibleSize = new Vector2(viewportSize.X / cameraZoom.X, viewportSize.Y / cameraZoom.Y);
+		return new Rect2(cameraCenter - visibleSize * 0.5f, visibleSize);
+	}
+
 	public override void _Ready()
 	{
 		_roomManager = GetNode<RoomManager>("/root/RoomManager");

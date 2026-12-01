@@ -235,10 +235,20 @@ public sealed class AgentLeaseRegistry
     }
 }
 
+public sealed record PanicCandidate(
+    string CharacterName,
+    bool IsStanding,
+    bool IsAutonomous,
+    bool IsInView,
+    bool IsPanicking
+);
+
 public partial class AgentDirector : Node
 {
     private AgyBridge? _agyBridge;
     private RoomManager? _roomManager;
+    private Main? _main;
+    private readonly Random _rng = new();
     private readonly Dictionary<string, CharacterAgent> _agents = new(StringComparer.Ordinal);
     private readonly AgentLeaseRegistry _registry = new(CharacterAgent.Roster);
 
@@ -246,6 +256,7 @@ public partial class AgentDirector : Node
     {
         _agyBridge = GetNodeOrNull<AgyBridge>("/root/AgyBridge");
         _roomManager = GetNodeOrNull<RoomManager>("/root/RoomManager");
+        _main = GetParentOrNull<Main>();
 
         if (_agyBridge is not null)
         {
@@ -254,6 +265,7 @@ public partial class AgentDirector : Node
             _agyBridge.ToolStepUpdated += OnToolStepUpdated;
             _agyBridge.SubagentUpdated += OnSubagentUpdated;
             _agyBridge.TurnCompleted += OnTurnCompleted;
+            _agyBridge.ProcessError += OnProcessError;
             _agyBridge.SessionReset += OnSessionReset;
         }
     }
@@ -267,6 +279,7 @@ public partial class AgentDirector : Node
             _agyBridge.ToolStepUpdated -= OnToolStepUpdated;
             _agyBridge.SubagentUpdated -= OnSubagentUpdated;
             _agyBridge.TurnCompleted -= OnTurnCompleted;
+            _agyBridge.ProcessError -= OnProcessError;
             _agyBridge.SessionReset -= OnSessionReset;
         }
     }
@@ -298,9 +311,13 @@ public partial class AgentDirector : Node
         EnsureMainAgentActive(conversationId);
     }
 
-    private void OnToolStepUpdated(string conversationId, string _toolName, string _state)
+    private void OnToolStepUpdated(string conversationId, string _toolName, string state)
     {
         EnsureMainAgentActive(conversationId);
+        if (IsErrorState(state))
+        {
+            TriggerPanicOnStandingCharacter();
+        }
     }
 
     private void OnSubagentUpdated(string conversationId, string subagentId, string _name, string state)
@@ -310,14 +327,20 @@ public partial class AgentDirector : Node
             subagentId = "subagent";
         }
 
+        bool isError = IsErrorState(state);
         if (state.Equals("DONE", StringComparison.OrdinalIgnoreCase) ||
             state.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase) ||
-            state.Equals("FINISHED", StringComparison.OrdinalIgnoreCase))
+            state.Equals("FINISHED", StringComparison.OrdinalIgnoreCase) ||
+            isError)
         {
             AgentLease? released = _registry.ReleaseSubagentLease(conversationId, subagentId);
             if (released is not null && _agents.TryGetValue(released.CharacterName, out CharacterAgent? agent))
             {
                 agent.ReturnToAutonomous();
+            }
+            if (isError)
+            {
+                TriggerPanicOnStandingCharacter();
             }
             return;
         }
@@ -335,13 +358,111 @@ public partial class AgentDirector : Node
         }
     }
 
-    private void OnTurnCompleted(string conversationId, string _status, string _error, string _response)
+    private void OnTurnCompleted(string conversationId, string status, string error, string _response)
     {
         AgentLease? lease = _registry.BeginGracePeriod(conversationId);
         if (lease is not null && _agents.TryGetValue(lease.CharacterName, out CharacterAgent? agent))
         {
             agent.SetDirectedPose("seated_back");
         }
+
+        if (IsErrorTurnResult(status, error))
+        {
+            TriggerPanicOnStandingCharacter();
+        }
+    }
+
+    private void OnProcessError(string _message)
+    {
+        TriggerPanicOnStandingCharacter();
+    }
+
+    public static bool IsErrorTurnResult(string? status, string? error)
+    {
+        return IsErrorState(status) ||
+               !string.IsNullOrWhiteSpace(error);
+    }
+
+    public static bool IsErrorState(string? state)
+    {
+        return string.Equals(state, "ERROR", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(state, "FAILED", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string? SelectPanicCharacter(IReadOnlyList<PanicCandidate> candidates, Random? rng = null)
+    {
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        rng ??= Random.Shared;
+
+        Func<PanicCandidate, bool>[] tiers =
+        {
+            c => c.IsStanding && c.IsAutonomous && c.IsInView && !c.IsPanicking,
+            c => c.IsStanding && c.IsAutonomous && c.IsInView,
+            c => c.IsStanding && c.IsAutonomous && !c.IsPanicking,
+            c => c.IsStanding && c.IsAutonomous,
+            c => c.IsStanding && c.IsInView && !c.IsPanicking,
+            c => c.IsStanding && !c.IsPanicking,
+            c => c.IsStanding,
+        };
+
+        var matches = new List<string>();
+        foreach (Func<PanicCandidate, bool> predicate in tiers)
+        {
+            matches.Clear();
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (predicate(candidates[i]))
+                {
+                    matches.Add(candidates[i].CharacterName);
+                }
+            }
+
+            if (matches.Count > 0)
+            {
+                return matches[rng.Next(matches.Count)];
+            }
+        }
+
+        return null;
+    }
+
+    public CharacterAgent? TriggerPanicOnStandingCharacter()
+    {
+        if (_agents.Count == 0)
+        {
+            return null;
+        }
+
+        Rect2? visibleRect = _main?.GetVisibleWorldRect();
+        string? activeRoomId = _main?.ActiveRoomId;
+
+        var candidates = new List<PanicCandidate>(_agents.Count);
+        foreach (CharacterAgent agent in _agents.Values)
+        {
+            bool isInView = visibleRect.HasValue
+                ? visibleRect.Value.HasPoint(agent.GlobalPosition)
+                : (!string.IsNullOrEmpty(activeRoomId) && agent.CurrentRoom == activeRoomId);
+
+            candidates.Add(new PanicCandidate(
+                agent.CharacterName,
+                agent.IsStanding,
+                agent.Mode == AgentMode.Autonomous,
+                isInView,
+                agent.IsPanicking));
+        }
+
+        string? selectedName = SelectPanicCharacter(candidates, _rng);
+        if (selectedName is null || !_agents.TryGetValue(selectedName, out CharacterAgent? selectedAgent))
+        {
+            return null;
+        }
+
+        selectedAgent.TriggerPanic();
+        return selectedAgent;
     }
 
     private void OnSessionReset()

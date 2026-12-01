@@ -612,6 +612,120 @@ void Assert(bool condition, string message)
     Assert(poi2Block.Contains("PoiKind = \"ServerRackPOI\"") &&
            poi2Block.Contains("AnimationName = \"server_work\""),
         "ServerRackPOI2 uses server_work animation");
+
+    // 10. Panic Animation Assets, Error Detection, View Priority & Fallback Selection Tests
+    var panicSpec = Array.Find(CharacterAgent.AnimationSpecs, s => s.AnimName == "panic");
+    Assert(panicSpec.AnimName == "panic" &&
+           panicSpec.Suffix == "-panic.png" &&
+           panicSpec.FrameCount == 4 &&
+           panicSpec.Fps > 0f,
+        "CharacterAgent.AnimationSpecs registers 4-frame panic animation with -panic.png");
+
+    var seatedPanicSpec = Array.Find(CharacterAgent.AnimationSpecs, s => s.AnimName == "seated_back_panic");
+    Assert(seatedPanicSpec.AnimName == "seated_back_panic" &&
+           seatedPanicSpec.Suffix == "-seated-back-panic.png" &&
+           seatedPanicSpec.FrameCount == 2 &&
+           seatedPanicSpec.Fps > 0f,
+        "CharacterAgent.AnimationSpecs registers 2-frame seated_back_panic animation with -seated-back-panic.png");
+
+    foreach (string character in CharacterAgent.Roster)
+    {
+        string panicSpritePath = Path.Combine(projectRoot, "assets", "sprites", $"{character}-panic.png");
+        string seatedPanicSpritePath = Path.Combine(projectRoot, "assets", "sprites", $"{character}-seated-back-panic.png");
+        Assert(File.Exists(panicSpritePath) && File.Exists(panicSpritePath + ".import"),
+            $"Panic sprite and .import exist for {character}");
+        Assert(File.Exists(seatedPanicSpritePath) && File.Exists(seatedPanicSpritePath + ".import"),
+            $"Seated-back panic sprite and .import exist for {character}");
+    }
+
+    Assert(CharacterAgent.IsSeatedAnimation("seated_front") &&
+           CharacterAgent.IsSeatedAnimation("seated_back") &&
+           CharacterAgent.IsSeatedAnimation("seated_back_typing") &&
+           CharacterAgent.IsSeatedAnimation("seated_back_panic"),
+        "IsSeatedAnimation returns true for all seated animations");
+    Assert(!CharacterAgent.IsSeatedAnimation("idle") &&
+           !CharacterAgent.IsSeatedAnimation("walk_down") &&
+           !CharacterAgent.IsSeatedAnimation("drink_coffee") &&
+           !CharacterAgent.IsSeatedAnimation("server_work") &&
+           !CharacterAgent.IsSeatedAnimation("panic") &&
+           !CharacterAgent.IsSeatedAnimation(null),
+        "IsSeatedAnimation returns false for standing animations and null");
+
+    Assert(AgentDirector.IsErrorTurnResult("ERROR", "") &&
+           AgentDirector.IsErrorTurnResult("error", null) &&
+           AgentDirector.IsErrorTurnResult("FAILED", "") &&
+           AgentDirector.IsErrorTurnResult("OK", "boom"),
+        "IsErrorTurnResult detects ERROR/FAILED status and non-empty error text");
+    Assert(!AgentDirector.IsErrorTurnResult("SUCCESS", "") &&
+           !AgentDirector.IsErrorTurnResult(null, "   "),
+        "IsErrorTurnResult returns false for non-error results");
+
+    Assert(AgentDirector.IsErrorState("ERROR") &&
+           AgentDirector.IsErrorState("failed"),
+        "IsErrorState detects ERROR and FAILED states");
+    Assert(!AgentDirector.IsErrorState("RUNNING") &&
+           !AgentDirector.IsErrorState(null),
+        "IsErrorState ignores non-error states");
+
+    var panicRng = new Random(99);
+    Assert(AgentDirector.SelectPanicCharacter(Array.Empty<PanicCandidate>(), panicRng) is null,
+        "SelectPanicCharacter returns null for empty candidate list");
+
+    var allSeated = new[]
+    {
+        new PanicCandidate("david", IsStanding: false, IsAutonomous: true, IsInView: true, IsPanicking: false),
+        new PanicCandidate("elizabeth", IsStanding: false, IsAutonomous: true, IsInView: false, IsPanicking: false),
+    };
+    Assert(AgentDirector.SelectPanicCharacter(allSeated, panicRng) is null,
+        "SelectPanicCharacter returns null when all characters are seated");
+
+    var preferInView = new[]
+    {
+        new PanicCandidate("david", IsStanding: false, IsAutonomous: true, IsInView: true, IsPanicking: false),
+        new PanicCandidate("elizabeth", IsStanding: true, IsAutonomous: false, IsInView: true, IsPanicking: false),
+        new PanicCandidate("james", IsStanding: true, IsAutonomous: true, IsInView: false, IsPanicking: false),
+        new PanicCandidate("jennifer", IsStanding: true, IsAutonomous: true, IsInView: true, IsPanicking: false),
+    };
+    Assert(AgentDirector.SelectPanicCharacter(preferInView, panicRng) == "jennifer",
+        "SelectPanicCharacter prefers standing autonomous character currently in view");
+
+    var fallbackOutOfView = new[]
+    {
+        new PanicCandidate("david", IsStanding: false, IsAutonomous: true, IsInView: true, IsPanicking: false),
+        new PanicCandidate("james", IsStanding: true, IsAutonomous: true, IsInView: false, IsPanicking: false),
+    };
+    Assert(AgentDirector.SelectPanicCharacter(fallbackOutOfView, panicRng) == "james",
+        "SelectPanicCharacter falls back to standing character out of view when none in view is standing");
+
+    var avoidAlreadyPanicking = new[]
+    {
+        new PanicCandidate("david", IsStanding: true, IsAutonomous: true, IsInView: true, IsPanicking: true),
+        new PanicCandidate("mary", IsStanding: true, IsAutonomous: true, IsInView: true, IsPanicking: false),
+    };
+    Assert(AgentDirector.SelectPanicCharacter(avoidAlreadyPanicking, panicRng) == "mary",
+        "SelectPanicCharacter prefers in-view standing character not already panicking");
+
+    var fallbackDirected = new[]
+    {
+        new PanicCandidate("robert", IsStanding: true, IsAutonomous: false, IsInView: true, IsPanicking: false),
+    };
+    Assert(AgentDirector.SelectPanicCharacter(fallbackDirected, panicRng) == "robert",
+        "SelectPanicCharacter falls back to directed standing character when no autonomous standing character exists");
+
+    Godot.Rect2 visibleRect = Main.ComputeVisibleWorldRect(
+        new Godot.Vector2(3888f, 384f),
+        new Godot.Vector2(1376f, 768f),
+        Godot.Vector2.One);
+    Assert(visibleRect.HasPoint(new Godot.Vector2(3740f, 560f)) &&
+           !visibleRect.HasPoint(new Godot.Vector2(1950f, 560f)),
+        "ComputeVisibleWorldRect includes character in focused CoffeeShop and excludes character in CorporateOffice");
+
+    Godot.Rect2 fallbackRect = Main.ComputeVisibleWorldRect(
+        new Godot.Vector2(688f, 384f),
+        Godot.Vector2.Zero,
+        Godot.Vector2.Zero);
+    Assert(fallbackRect == new Godot.Rect2(0f, 0f, 1376f, 768f),
+        "ComputeVisibleWorldRect falls back safely to 1376x768 around camera center on degenerate inputs");
 }
 
 Console.WriteLine($"Tests completed: {passed} passed, {failed} failed.");

@@ -75,8 +75,12 @@ public partial class CharacterAgent : CharacterBody2D
 	[Export]
 	public float MoveSpeed { get; set; } = 135f;
 
+	public const double DefaultPanicDurationSec = 4.5;
+
 	public string CurrentRoom { get; private set; } = "coffee_shop";
 	public AgentMode Mode { get; private set; } = AgentMode.Autonomous;
+	public bool IsPanicking => _panicTimer > 0.0;
+	public bool IsStanding => _sprite is not null && !IsSeatedAnimation(_sprite.Animation.ToString());
 
 	private AnimatedSprite2D _sprite = null!;
 	private NavigationAgent2D _navAgent = null!;
@@ -95,6 +99,7 @@ public partial class CharacterAgent : CharacterBody2D
 	private Vector2 _lastDesiredVelocity;
 	private double _waitTimer;
 	private double _portalRetryTimer;
+	private double _panicTimer;
 	private bool _isWalking;
 	private bool _preferLeftSidestep;
 	private readonly StuckTracker _stuckTracker = new();
@@ -109,10 +114,17 @@ public partial class CharacterAgent : CharacterBody2D
 		("walk_right", "-walk-right.png", 4, 8.0f),
 		("drink_coffee", "-drink-coffee.png", 2, 3.0f),
 		("server_work", "-server-work.png", 2, 3.0f),
+		("panic", "-panic.png", 4, 8.0f),
 		("seated_front", "-seated-front.png", 2, 2.0f),
 		("seated_back", "-seated-back.png", 2, 2.0f),
 		("seated_back_typing", "-seated-back-typing.png", 2, 6.0f),
+		("seated_back_panic", "-seated-back-panic.png", 2, 6.0f),
 	};
+
+	public static bool IsSeatedAnimation(string? animationName)
+	{
+		return animationName is "seated_front" or "seated_back" or "seated_back_typing" or "seated_back_panic";
+	}
 
 	public override void _Ready()
 	{
@@ -193,7 +205,7 @@ public partial class CharacterAgent : CharacterBody2D
 		}
 
 		_targetAnimation = animationName;
-		if (!_isWalking && _pendingHops.Count == 0 && CurrentRoom == _targetRoom)
+		if (!IsPanicking && !_isWalking && _pendingHops.Count == 0 && CurrentRoom == _targetRoom)
 		{
 			PlayAnimation(animationName, _claimedPoi?.FlipH ?? false);
 		}
@@ -206,6 +218,30 @@ public partial class CharacterAgent : CharacterBody2D
 		CancelCurrentActivity();
 		PlayIdle();
 		_waitTimer = 1.0 + _rng.NextDouble() * 2.5;
+	}
+
+	public void TriggerPanic(double durationSec = DefaultPanicDurationSec)
+	{
+		if (durationSec <= 0.0)
+		{
+			return;
+		}
+
+		bool hadPendingRoomHops = _pendingHops.Count > 0;
+		CancelCurrentActivity();
+		if (Mode == AgentMode.Autonomous)
+		{
+			if (hadPendingRoomHops)
+			{
+				_roomManager?.Graph.CancelReservation(CharacterName);
+			}
+
+			_targetRoom = CurrentRoom;
+			_targetPoiKind = null;
+		}
+
+		_panicTimer = durationSec;
+		PlayAnimation("panic", false);
 	}
 
 	private void OnCharacterEvicted(string characterId, string targetRoom)
@@ -225,6 +261,34 @@ public partial class CharacterAgent : CharacterBody2D
 
 	public override void _PhysicsProcess(double delta)
 	{
+		if (_panicTimer > 0.0)
+		{
+			if (_navAgent.AvoidanceEnabled)
+			{
+				_navAgent.SetVelocity(Vector2.Zero);
+			}
+
+			_panicTimer -= delta;
+			if (_panicTimer <= 0.0)
+			{
+				_panicTimer = 0.0;
+				if (Mode == AgentMode.Directed)
+				{
+					if (_roomManager is not null && !string.IsNullOrEmpty(_targetRoom) && CurrentRoom != _targetRoom)
+					{
+						EnqueueRoomPath(CurrentRoom, _targetRoom);
+					}
+					AdvanceNavigationOrPoi();
+				}
+				else
+				{
+					PlayIdle();
+					_waitTimer = 1.0 + _rng.NextDouble() * 2.5;
+				}
+			}
+			return;
+		}
+
 		if (_portalRetryTimer > 0.0)
 		{
 			_portalRetryTimer -= delta;
@@ -616,6 +680,7 @@ public partial class CharacterAgent : CharacterBody2D
 		_pendingHops.Clear();
 		_blockedPois.Clear();
 		_portalRetryTimer = 0.0;
+		_panicTimer = 0.0;
 		_stuckTracker.Reset(GlobalPosition);
 		Velocity = Vector2.Zero;
 		if (_navAgent.AvoidanceEnabled)
