@@ -555,5 +555,64 @@ void Assert(bool condition, string message)
         "TryParseLocalCommand preserves quoted argument for ResolveWorkspacePath");
 }
 
+// 9. Server-Work Sprite & ServerRackPOI Configuration Tests
+{
+    var serverWorkSpec = Array.Find(CharacterAgent.AnimationSpecs, s => s.AnimName == "server_work");
+    Assert(serverWorkSpec.AnimName == "server_work" &&
+           serverWorkSpec.Suffix == "-server-work.png" &&
+           serverWorkSpec.FrameCount == 2 &&
+           serverWorkSpec.Fps > 0f,
+        "CharacterAgent.AnimationSpecs registers 2-frame server_work animation with -server-work.png");
+
+    string projectRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../"));
+    if (!File.Exists(Path.Combine(projectRoot, "project.godot")))
+    {
+        // Fallback when running from repo root or tests directory
+        string candidate = Directory.GetCurrentDirectory();
+        while (!string.IsNullOrEmpty(candidate) && !File.Exists(Path.Combine(candidate, "project.godot")))
+        {
+            string nested = Path.Combine(candidate, "src", "antigravity-office", "project.godot");
+            if (File.Exists(nested))
+            {
+                candidate = Path.Combine(candidate, "src", "antigravity-office");
+                break;
+            }
+            candidate = Path.GetDirectoryName(candidate) ?? string.Empty;
+        }
+        if (File.Exists(Path.Combine(candidate, "project.godot")))
+        {
+            projectRoot = candidate;
+        }
+    }
+
+    Assert(File.Exists(Path.Combine(projectRoot, "project.godot")),
+        "Located Godot project root for asset and scene verification");
+
+    foreach (string character in CharacterAgent.Roster)
+    {
+        string spritePath = Path.Combine(projectRoot, "assets", "sprites", $"{character}-server-work.png");
+        string importPath = spritePath + ".import";
+        Assert(File.Exists(spritePath) && File.Exists(importPath),
+            $"Server-work sprite and .import exist for {character}");
+    }
+
+    string mainTscn = File.ReadAllText(Path.Combine(projectRoot, "scenes", "Main.tscn"));
+    Assert(mainTscn.Contains("[node name=\"ServerRackPOI1\"") &&
+           mainTscn.Contains("[node name=\"ServerRackPOI2\""),
+        "Main.tscn defines ServerRackPOI1 and ServerRackPOI2");
+
+    int poi1Idx = mainTscn.IndexOf("[node name=\"ServerRackPOI1\"", StringComparison.Ordinal);
+    int poi2Idx = mainTscn.IndexOf("[node name=\"ServerRackPOI2\"", StringComparison.Ordinal);
+    int ysortIdx = mainTscn.IndexOf("[node name=\"YSortActors\"", StringComparison.Ordinal);
+    string poi1Block = mainTscn.Substring(poi1Idx, poi2Idx - poi1Idx);
+    string poi2Block = mainTscn.Substring(poi2Idx, ysortIdx - poi2Idx);
+    Assert(poi1Block.Contains("PoiKind = \"ServerRackPOI\"") &&
+           poi1Block.Contains("AnimationName = \"server_work\""),
+        "ServerRackPOI1 uses server_work animation");
+    Assert(poi2Block.Contains("PoiKind = \"ServerRackPOI\"") &&
+           poi2Block.Contains("AnimationName = \"server_work\""),
+        "ServerRackPOI2 uses server_work animation");
+}
+
 Console.WriteLine($"Tests completed: {passed} passed, {failed} failed.");
 return failed == 0 ? 0 : 1;

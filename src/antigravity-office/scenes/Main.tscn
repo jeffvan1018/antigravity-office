@@ -219,12 +219,14 @@ position = Vector2(520, 590)
 script = ExtResource("4_poi_script")
 RoomId = "server_room"
 PoiKind = "ServerRackPOI"
+AnimationName = "server_work"
 
 [node name="ServerRackPOI2" type="Node2D" parent="OfficeWorld/Rooms/ServerRoom" unique_id=1005268033]
-position = Vector2(850, 590)
+position = Vector2(1105, 590)
 script = ExtResource("4_poi_script")
 RoomId = "server_room"
 PoiKind = "ServerRackPOI"
+AnimationName = "server_work"
 
 [node name="YSortActors" type="Node2D" parent="OfficeWorld" unique_id=2138950681]
 y_sort_enabled = true

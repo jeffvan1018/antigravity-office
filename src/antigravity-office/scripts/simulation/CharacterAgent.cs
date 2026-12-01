@@ -101,13 +101,14 @@ public partial class CharacterAgent : CharacterBody2D
 	private readonly List<Vector2> _otherAgentPositions = new();
 	private readonly HashSet<POIMarker> _blockedPois = new();
 
-	private static readonly (string AnimName, string Suffix, int FrameCount, float Fps)[] AnimationSpecs =
+	public static readonly (string AnimName, string Suffix, int FrameCount, float Fps)[] AnimationSpecs =
 	{
 		("idle", ".png", 2, 3.0f),
 		("walk_down", "-walk-down.png", 4, 8.0f),
 		("walk_up", "-walk-up.png", 4, 8.0f),
 		("walk_right", "-walk-right.png", 4, 8.0f),
 		("drink_coffee", "-drink-coffee.png", 2, 3.0f),
+		("server_work", "-server-work.png", 2, 3.0f),
 		("seated_front", "-seated-front.png", 2, 2.0f),
 		("seated_back", "-seated-back.png", 2, 2.0f),
 		("seated_back_typing", "-seated-back-typing.png", 2, 6.0f),
