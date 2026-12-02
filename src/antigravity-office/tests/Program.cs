@@ -46,6 +46,9 @@ void Assert(bool condition, string message)
     var subEvents = AgyBridge.ParseNdjsonLine("{\"event\":\"step_update\",\"conversation_id\":\"conv-123\",\"step_update\":{\"step_type\":\"tool\",\"tool_name\":\"delegate\",\"state\":\"RUNNING\",\"subagent_info\":{\"subagent_id\":\"sub-1\",\"name\":\"worker\",\"state\":\"RUNNING\"}}}");
     Assert(subEvents.Count == 2 && subEvents[1].Kind == AgyEventKind.SubagentUpdate && subEvents[1].SubagentId == "sub-1" && subEvents[1].SubagentName == "worker", "SubagentInfo parsed");
 
+    var userInputEvents = AgyBridge.ParseNdjsonLine("{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"conv-123\",\"step_index\":0,\"state\":\"DONE\",\"step_type\":\"user_input\"}}");
+    Assert(userInputEvents.Count == 0, "user_input step_update ignored");
+
     var resultEvents = AgyBridge.ParseNdjsonLine("{\"event\":\"result\",\"conversation_id\":\"conv-123\",\"result\":{\"status\":\"ERROR\",\"error\":\"boom\",\"response\":\"\"}}");
     Assert(resultEvents.Count == 1 && resultEvents[0].Kind == AgyEventKind.Result && resultEvents[0].Status == "ERROR" && resultEvents[0].Error == "boom", "Result error parsed");
 }

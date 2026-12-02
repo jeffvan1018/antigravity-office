@@ -543,6 +543,12 @@ public partial class AgyBridge : Node
                             SubagentState: subagentState));
                     }
 
+                    if (stepType == "user_input")
+                    {
+                        // User prompts are already echoed locally by SierraConsole; ignore agy's step acknowledgment.
+                        return events;
+                    }
+
                     if (events.Count == 0)
                     {
                         events.Add(new AgyParsedEvent(AgyEventKind.RawOutput, RawLine: line));
